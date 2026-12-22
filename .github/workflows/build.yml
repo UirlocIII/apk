@@ -54,11 +54,11 @@ jobs:
           find app/src/main/java work/generated \
             -name '*.java' > work/sources.txt
 
-          javac -encoding UTF-8 \
-            -source 8 -target 8 \
-            -bootclasspath "$API" \
-            -d work/classes \
-            @work/sources.txt
+javac -encoding UTF-8 \
+  -source 8 -target 8 \
+  -classpath "$API" \
+  -d work/classes \
+  @work/sources.txt
 
           jar cf work/classes.jar -C work/classes .
 
