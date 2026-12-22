@@ -14,31 +14,85 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
-      - name: Checkout project
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Check Android SDK
+      - name: Build Android APK without Gradle
+        shell: bash
         run: |
-          echo "Android SDK: $ANDROID_HOME"
-          ls "$ANDROID_HOME/platforms"
-          ls "$ANDROID_HOME/build-tools"
+          set -euo pipefail
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
+          SDK="$ANDROID_HOME"
+          BT="$SDK/build-tools/35.0.0"
+          API="$SDK/platforms/android-35/android.jar"
 
-      - name: Build APK
-        run: gradle --no-daemon assembleDebug
+          mkdir -p work/generated work/classes work/dex
 
-      - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk AdBlock-arkd7.apk
+          sed 's/<manifest /<manifest package="ru.arkd7.adblock" /' \
+            app/src/main/AndroidManifest.xml \
+            > work/AndroidManifest.xml
+
+          "$BT/aapt2" compile \
+            --dir app/src/main/res \
+            -o work/resources.zip
+
+          "$BT/aapt2" link \
+            -I "$API" \
+            --manifest work/AndroidManifest.xml \
+            --java work/generated \
+            --min-sdk-version 29 \
+            --target-sdk-version 34 \
+            --version-code 1 \
+            --version-name 1.0 \
+            -o work/unsigned.apk \
+            work/resources.zip
+
+          find app/src/main/java work/generated \
+            -name '*.java' > work/sources.txt
+
+          javac -encoding UTF-8 \
+            -source 8 -target 8 \
+            -bootclasspath "$API" \
+            -d work/classes \
+            @work/sources.txt
+
+          jar cf work/classes.jar -C work/classes .
+
+          "$BT/d8" \
+            --lib "$API" \
+            --min-api 29 \
+            --output work/dex \
+            work/classes.jar
+
+          zip -j work/unsigned.apk work/dex/*.dex
+
+          "$BT/zipalign" -f -p 4 \
+            work/unsigned.apk \
+            work/aligned.apk
+
+          keytool -genkeypair \
+            -keystore work/debug.keystore \
+            -storepass android \
+            -keypass android \
+            -alias androiddebugkey \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+          "$BT/apksigner" sign \
+            --ks work/debug.keystore \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --ks-key-alias androiddebugkey \
+            --out AdBlock-arkd7.apk \
+            work/aligned.apk
+
+          "$BT/apksigner" verify --verbose AdBlock-arkd7.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
